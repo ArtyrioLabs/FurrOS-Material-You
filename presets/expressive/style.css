@@ -1,0 +1,118 @@
+/* FurrOS Material 3 Expressive — Waybar Floating Pill Preset */
+/* Copy or symlink to ~/.config/waybar/style.css */
+
+@import "colors.css";
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", "Symbols Nerd Font", sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 0;
+  border: none;
+}
+
+window#waybar {
+  background: transparent;
+  color: @m3_on_surface;
+}
+
+window#waybar > box {
+  margin: 10px 16px 0 16px;
+  padding: 6px 10px;
+  background: alpha(@m3_surface_container, 0.90);
+  border: 1px solid alpha(@m3_outline_variant, 0.65);
+  border-radius: 9999px;
+}
+
+tooltip {
+  background: @m3_surface_container_highest;
+  color: @m3_on_surface;
+  border: 1px solid @m3_outline_variant;
+  border-radius: 24px;
+  padding: 8px 14px;
+}
+
+/* Shared Pill Container Styling */
+#workspaces,
+#window,
+#clock,
+#pulseaudio,
+#network,
+#bluetooth,
+#battery,
+#cpu,
+#memory,
+#tray,
+#custom-launcher,
+#custom-power {
+  background: @m3_surface_container_high;
+  color: @m3_on_surface;
+  border-radius: 9999px;
+  padding: 4px 14px;
+  margin: 2px 4px;
+  transition: all 220ms cubic-bezier(0.2, 0.9, 0.1, 1.05);
+}
+
+#custom-launcher {
+  background: @m3_primary_container;
+  color: @m3_on_primary_container;
+  padding: 4px 16px;
+}
+
+#custom-launcher:hover {
+  background: @m3_primary;
+  color: @m3_on_primary;
+}
+
+#workspaces {
+  padding: 3px 6px;
+}
+
+#workspaces button {
+  color: @m3_on_surface_variant;
+  background: transparent;
+  border-radius: 9999px;
+  padding: 2px 10px;
+  margin: 0 2px;
+  transition: all 220ms cubic-bezier(0.2, 0.9, 0.1, 1.05);
+}
+
+#workspaces button:hover {
+  background: @m3_surface_container_highest;
+  color: @m3_on_surface;
+}
+
+#workspaces button.active {
+  background: @m3_primary;
+  color: @m3_on_primary;
+  padding: 2px 18px;
+}
+
+#workspaces button.urgent {
+  background: @m3_error_container;
+  color: @m3_on_error_container;
+}
+
+#clock {
+  background: @m3_secondary_container;
+  color: @m3_on_secondary_container;
+}
+
+#battery.charging,
+#battery.plugged {
+  background: @m3_tertiary_container;
+  color: @m3_on_tertiary_container;
+}
+
+#battery.critical:not(.charging) {
+  background: @m3_error_container;
+  color: @m3_on_error_container;
+}
+
+#pulseaudio:hover,
+#network:hover,
+#bluetooth:hover,
+#clock:hover {
+  background: @m3_primary_container;
+  color: @m3_on_primary_container;
+}

@@ -1,0 +1,11 @@
+# System images & VM artifacts
+*.iso
+*.img
+*.vdi
+*.vmdk
+*.qcow2
+
+# Local task tracking & editor files
+TASK.md
+.DS_Store
+Thumbs.db
