@@ -64,7 +64,7 @@ install_pkg() {
         "$AUR_HELPER" -S --needed --noconfirm "$pkg"
     else
         log_warn "Skipping '$pkg': not in official repos and no AUR helper available."
-        return 1
+        return 0
     fi
 }
 
