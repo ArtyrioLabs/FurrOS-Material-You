@@ -193,7 +193,7 @@ apply_wallpaper
 
 # --- Step 2: Generate Material 3 Palette via matugen ---
 log_info "Extracting HCT Material 3 palette with matugen ($MATUGEN_TYPE, $MODE)..."
-matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE"
+matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
 log_ok "Material 3 tokens generated."
 
 # --- Step 3: Apply GTK3 / GTK4 & GNOME Color Scheme ---
