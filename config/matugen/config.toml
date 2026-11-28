@@ -36,3 +36,7 @@ output_path = "~/.config/fuzzel/fuzzel.ini"
 [templates.rofi]
 input_path = "~/.config/matugen/templates/rofi-colors.rasi"
 output_path = "~/.config/rofi/colors.rasi"
+
+[templates.kde]
+input_path = "~/.config/matugen/templates/kde-colors.colors"
+output_path = "~/.local/share/color-schemes/FurrOSMaterialYou.colors"

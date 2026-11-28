@@ -227,8 +227,15 @@ reload_components() {
         log_ok "Kitty terminal colors reloaded."
     fi
 
-    # KDE Plasma 6 (kde-material-you-colors)
+    # KDE Plasma 6 (native color-scheme + optional kde-material-you-colors)
     if [[ "$DESKTOP_LOWER" == *kde* || "$DESKTOP_LOWER" == *plasma* ]]; then
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+            local fallback_scheme="BreezeDark"
+            [[ "$MODE" == "light" ]] && fallback_scheme="BreezeLight"
+            plasma-apply-colorscheme "$fallback_scheme" >/dev/null 2>&1 || true
+            plasma-apply-colorscheme "FurrOSMaterialYou" >/dev/null 2>&1 && \
+                log_ok "KDE Plasma color scheme applied (FurrOSMaterialYou)." || true
+        fi
         if command -v kde-material-you-colors >/dev/null 2>&1; then
             local kde_flag="--dark"
             [[ "$MODE" == "light" ]] && kde_flag="--light"
