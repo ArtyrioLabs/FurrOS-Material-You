@@ -88,7 +88,11 @@ fi
 case "$DESKTOP_LOWER" in
     *hyprland*|*niri*|*sway*)
         log_info "Installing Wayland / Hyprland dependencies..."
-        install_pkg "swww"
+        if pacman -Si awww >/dev/null 2>&1 || pacman -Qi awww >/dev/null 2>&1; then
+            install_pkg "awww"
+        else
+            install_pkg "swww"
+        fi
         ;;
     *kde*|*plasma*)
         log_info "Installing KDE Plasma 6 Material You dependencies..."

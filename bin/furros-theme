@@ -120,7 +120,19 @@ printf "${MAGENTA}==> FurrOS Material You${NC} | Wallpaper: %s | Mode: %s | Sche
 
 # --- Step 1: Set Wallpaper per Active DE / Compositor ---
 apply_wallpaper_wayland() {
-    if command -v swww >/dev/null 2>&1; then
+    if command -v awww >/dev/null 2>&1; then
+        if ! pgrep -x awww-daemon >/dev/null 2>&1; then
+            log_info "Starting awww-daemon..."
+            awww-daemon >/dev/null 2>&1 &
+            sleep 0.5
+        fi
+        awww img "$WALLPAPER" \
+            --transition-type grow \
+            --transition-pos 0.5,0.5 \
+            --transition-fps 60 \
+            --transition-duration 0.7
+        log_ok "Wallpaper applied via awww."
+    elif command -v swww >/dev/null 2>&1; then
         if ! pgrep -x swww-daemon >/dev/null 2>&1; then
             log_info "Starting swww-daemon..."
             swww-daemon >/dev/null 2>&1 &
