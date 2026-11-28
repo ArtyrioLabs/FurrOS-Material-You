@@ -40,3 +40,11 @@ output_path = "~/.config/rofi/colors.rasi"
 [templates.kde]
 input_path = "~/.config/matugen/templates/kde-colors.colors"
 output_path = "~/.local/share/color-schemes/FurrOSMaterialYou.colors"
+
+[templates.konsole]
+input_path = "~/.config/matugen/templates/konsole-colors.colorscheme"
+output_path = "~/.local/share/konsole/FurrOSMaterialYou.colorscheme"
+
+[templates.accent]
+input_path = "~/.config/matugen/templates/accent.txt"
+output_path = "~/.cache/furros-theme/accent.txt"

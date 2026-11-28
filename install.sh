@@ -134,7 +134,9 @@ mkdir -p "${CONFIG_HOME}/gtk-3.0" "${CONFIG_HOME}/gtk-4.0" \
          "${CONFIG_HOME}/waybar" "${CONFIG_HOME}/hypr" \
          "${CONFIG_HOME}/kitty" "${CONFIG_HOME}/alacritty" \
          "${CONFIG_HOME}/fuzzel" "${CONFIG_HOME}/rofi" \
-         "${HOME}/.local/share/color-schemes"
+         "${HOME}/.local/share/color-schemes" \
+         "${HOME}/.local/share/konsole" \
+         "${HOME}/.cache/furros-theme"
 
 cp -f "${SCRIPT_DIR}/config/matugen/config.toml" "${CONFIG_HOME}/matugen/config.toml"
 cp -f "${SCRIPT_DIR}/config/matugen/templates/"* "${CONFIG_HOME}/matugen/templates/"

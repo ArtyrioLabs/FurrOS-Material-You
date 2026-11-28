@@ -27,7 +27,7 @@ Usage:
 Options:
   --mode <dark|light>                     Theme polarity (default: dark)
   --scheme <tonal-spot|expressive|vibrant>
-                                          Material 3 HCT palette scheme (default: expressive)
+                                          Material 3 HCT palette scheme (default: tonal-spot, as on Android)
   -h, --help                              Show this help message
 
 Examples:
@@ -39,7 +39,7 @@ EOF
 # --- Argument Parsing ---
 WALLPAPER=""
 MODE="dark"
-SCHEME="expressive"
+SCHEME="tonal-spot"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -227,21 +227,57 @@ reload_components() {
         log_ok "Kitty terminal colors reloaded."
     fi
 
-    # KDE Plasma 6 (native color-scheme + optional kde-material-you-colors)
+    # KDE Plasma 6 (native color-scheme + accent + Konsole + optional kde-material-you-colors)
     if [[ "$DESKTOP_LOWER" == *kde* || "$DESKTOP_LOWER" == *plasma* ]]; then
-        if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
-            local fallback_scheme="BreezeDark"
-            [[ "$MODE" == "light" ]] && fallback_scheme="BreezeLight"
-            plasma-apply-colorscheme "$fallback_scheme" >/dev/null 2>&1 || true
-            plasma-apply-colorscheme "FurrOSMaterialYou" >/dev/null 2>&1 && \
-                log_ok "KDE Plasma color scheme applied (FurrOSMaterialYou)." || true
+        apply_kde
+    fi
+}
+
+apply_kde() {
+    local accent=""
+    local accent_file="${HOME}/.cache/furros-theme/accent.txt"
+    [[ -f "$accent_file" ]] && accent="$(tr -d '[:space:]' < "$accent_file")"
+
+    if command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+        local fallback_scheme="BreezeDark"
+        [[ "$MODE" == "light" ]] && fallback_scheme="BreezeLight"
+        # Switching away and back forces Plasma to re-read the regenerated file.
+        QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "$fallback_scheme" >/dev/null 2>&1 || true
+        QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "FurrOSMaterialYou" >/dev/null 2>&1 || true
+        # --accent-color sets only the accent (it ignores a scheme argument), so call it separately.
+        if [[ -n "$accent" ]]; then
+            QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme --accent-color "$accent" >/dev/null 2>&1 || true
         fi
-        if command -v kde-material-you-colors >/dev/null 2>&1; then
-            local kde_flag="--dark"
-            [[ "$MODE" == "light" ]] && kde_flag="--light"
-            kde-material-you-colors "$kde_flag" --file "$WALLPAPER" >/dev/null 2>&1 &
-            log_ok "KDE Plasma Material You colors triggered."
+        log_ok "KDE Plasma color scheme applied (FurrOSMaterialYou, accent ${accent:-auto})."
+    fi
+
+    # Plasma Style "default" (Breeze) follows the active color scheme; breeze-dark/light do not.
+    if command -v plasma-apply-desktoptheme >/dev/null 2>&1; then
+        QT_QPA_PLATFORM=offscreen plasma-apply-desktoptheme default >/dev/null 2>&1 || true
+    fi
+
+    # Konsole: user-level profile overriding the system one, pointing to the generated scheme.
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        local konsole_dir="${HOME}/.local/share/konsole"
+        local profile_name="FurrOS"
+        mkdir -p "$konsole_dir"
+        if [[ ! -f "${konsole_dir}/${profile_name}.profile" && -f "/usr/share/konsole/${profile_name}.profile" ]]; then
+            cp "/usr/share/konsole/${profile_name}.profile" "${konsole_dir}/${profile_name}.profile"
         fi
+        if [[ ! -f "${konsole_dir}/${profile_name}.profile" ]]; then
+            profile_name="FurrOSMaterialYou"
+            printf '[General]\nName=%s\nParent=FALLBACK/\n' "$profile_name" > "${konsole_dir}/${profile_name}.profile"
+        fi
+        kwriteconfig6 --file "${konsole_dir}/${profile_name}.profile" --group Appearance --key ColorScheme "FurrOSMaterialYou"
+        kwriteconfig6 --file konsolerc --group "Desktop Entry" --key DefaultProfile "${profile_name}.profile"
+        log_ok "Konsole profile '${profile_name}' uses FurrOSMaterialYou colors (new windows)."
+    fi
+
+    if command -v kde-material-you-colors >/dev/null 2>&1; then
+        local kde_flag="--dark"
+        [[ "$MODE" == "light" ]] && kde_flag="--light"
+        kde-material-you-colors "$kde_flag" --file "$WALLPAPER" >/dev/null 2>&1 &
+        log_ok "KDE Plasma Material You colors triggered."
     fi
 }
 
