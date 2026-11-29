@@ -1,1 +1,1 @@
-{{colors.primary.default.hex}}
+{{colors.primary_container.default.hex | set_lightness: 58}}

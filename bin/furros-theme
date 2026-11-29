@@ -30,7 +30,7 @@ Usage:
 Options:
   --mode <dark|light|auto>                Theme polarity (default: dark; auto = keep current system preference)
   --scheme <tonal-spot|expressive|vibrant>
-                                          Material 3 HCT palette scheme (default: tonal-spot, as on Android)
+                                          Material 3 HCT palette scheme (default: vibrant — vivid Monet accent; tonal-spot = calmer)
   --no-wallpaper                          Only recolor, do not (re)set the wallpaper
   --watch                                 Stay running and re-theme automatically whenever
                                           the wallpaper changes (GNOME); implies --no-wallpaper
@@ -47,7 +47,7 @@ EOF
 # --- Argument Parsing ---
 WALLPAPER=""
 MODE="dark"
-SCHEME="tonal-spot"
+SCHEME="vibrant"
 SET_WALLPAPER=1
 WATCH=0
 
