@@ -22,17 +22,25 @@ usage() {
 FurrOS Material You — Automated Monet & Material 3 Expressive Engine
 
 Usage:
-  furros-theme <wallpaper_path> [options]
+  furros-theme [wallpaper_path] [options]
+
+  If wallpaper_path is omitted, the current desktop wallpaper is used
+  (GNOME gsettings, or the last wallpaper applied by furros-theme).
 
 Options:
-  --mode <dark|light>                     Theme polarity (default: dark)
+  --mode <dark|light|auto>                Theme polarity (default: dark; auto = keep current system preference)
   --scheme <tonal-spot|expressive|vibrant>
                                           Material 3 HCT palette scheme (default: tonal-spot, as on Android)
+  --no-wallpaper                          Only recolor, do not (re)set the wallpaper
+  --watch                                 Stay running and re-theme automatically whenever
+                                          the wallpaper changes (GNOME); implies --no-wallpaper
   -h, --help                              Show this help message
 
 Examples:
   furros-theme ~/Pictures/wallpapers/aurora.jpg
   furros-theme ~/Pictures/day.png --mode light --scheme vibrant
+  furros-theme                    # re-theme from the current wallpaper
+  furros-theme --watch --mode auto
 EOF
 }
 
@@ -40,9 +48,19 @@ EOF
 WALLPAPER=""
 MODE="dark"
 SCHEME="tonal-spot"
+SET_WALLPAPER=1
+WATCH=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --no-wallpaper)
+            SET_WALLPAPER=0
+            shift
+            ;;
+        --watch)
+            WATCH=1
+            shift
+            ;;
         --mode)
             [[ $# -lt 2 ]] && { log_err "--mode requires an argument (dark|light)"; exit 1; }
             MODE="$2"
@@ -75,10 +93,78 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/furros-theme"
+LAST_WALLPAPER_FILE="${CACHE_DIR}/last-wallpaper"
+mkdir -p "$CACHE_DIR"
+
+# Decode a file:// URI (handles %20, Cyrillic, etc.) into a plain path.
+uri_to_path() {
+    local uri="$1"
+    uri="${uri#\'}"; uri="${uri%\'}"
+    uri="${uri#file://}"
+    printf '%b' "${uri//%/\\x}"
+}
+
+# Detect the wallpaper currently set on the desktop.
+detect_current_wallpaper() {
+    local path=""
+    if command -v gsettings >/dev/null 2>&1; then
+        local key="picture-uri"
+        if [[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" == "'prefer-dark'" ]]; then
+            key="picture-uri-dark"
+        fi
+        path="$(uri_to_path "$(gsettings get org.gnome.desktop.background "$key" 2>/dev/null || true)")"
+        if [[ ! -f "$path" ]]; then
+            path="$(uri_to_path "$(gsettings get org.gnome.desktop.background picture-uri 2>/dev/null || true)")"
+        fi
+    fi
+    if [[ ! -f "$path" && -f "$LAST_WALLPAPER_FILE" ]]; then
+        path="$(cat "$LAST_WALLPAPER_FILE")"
+    fi
+    [[ -f "$path" ]] && printf '%s' "$path"
+}
+
+case "$MODE" in
+    dark|light|auto) ;;
+    *)
+        log_err "Invalid --mode '$MODE'. Expected 'dark', 'light' or 'auto'."
+        exit 1
+        ;;
+esac
+
+# --- Watch mode: re-run on every wallpaper change (GNOME) ---
+if [[ "$WATCH" -eq 1 ]]; then
+    if ! command -v gsettings >/dev/null 2>&1; then
+        log_err "--watch currently requires GNOME (gsettings)."
+        exit 1
+    fi
+    SELF="$(realpath "${BASH_SOURCE[0]}")"
+    child_args=(--no-wallpaper --mode "$MODE" --scheme "$SCHEME")
+    log_info "Watching wallpaper changes (Ctrl+C to stop)..."
+    "$SELF" "${child_args[@]}" || log_warn "Initial theming failed."
+    last="$(detect_current_wallpaper || true)"
+    # Wallpaper and dark/light changes both trigger a re-theme.
+    gsettings monitor org.gnome.desktop.background | while read -r _; do
+        sleep 0.5
+        cur="$(detect_current_wallpaper || true)"
+        if [[ -n "$cur" && "$cur" != "$last" ]]; then
+            last="$cur"
+            log_info "Wallpaper changed -> $(basename "$cur")"
+            "$SELF" "$cur" "${child_args[@]}" || log_warn "Theming failed for $cur"
+        fi
+    done
+    exit 0
+fi
+
 if [[ -z "$WALLPAPER" ]]; then
-    log_err "Wallpaper path is required."
-    usage
-    exit 1
+    WALLPAPER="$(detect_current_wallpaper || true)"
+    if [[ -z "$WALLPAPER" ]]; then
+        log_err "No wallpaper given and the current wallpaper could not be detected."
+        usage
+        exit 1
+    fi
+    SET_WALLPAPER=0
+    log_info "Using current wallpaper: $WALLPAPER"
 fi
 
 if [[ ! -f "$WALLPAPER" ]]; then
@@ -87,14 +173,16 @@ if [[ ! -f "$WALLPAPER" ]]; then
 fi
 
 WALLPAPER="$(realpath "$WALLPAPER")"
+printf '%s' "$WALLPAPER" > "$LAST_WALLPAPER_FILE"
 
-case "$MODE" in
-    dark|light) ;;
-    *)
-        log_err "Invalid --mode '$MODE'. Expected 'dark' or 'light'."
-        exit 1
-        ;;
-esac
+if [[ "$MODE" == "auto" ]]; then
+    if command -v gsettings >/dev/null 2>&1 \
+        && [[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" == "'prefer-light'" ]]; then
+        MODE="light"
+    else
+        MODE="dark"
+    fi
+fi
 
 case "$SCHEME" in
     tonal-spot) MATUGEN_TYPE="scheme-tonal-spot" ;;
@@ -207,8 +295,9 @@ apply_wallpaper() {
     esac
 }
 
-apply_wallpaper
-
+if [[ "$SET_WALLPAPER" -eq 1 ]]; then
+    apply_wallpaper
+fi
 # --- Step 2: Generate Material 3 Palette via matugen ---
 log_info "Extracting HCT Material 3 palette with matugen ($MATUGEN_TYPE, $MODE)..."
 matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
@@ -224,6 +313,51 @@ if command -v gsettings >/dev/null 2>&1; then
         gsettings set org.gnome.desktop.interface gtk-theme 'adw-gtk3' 2>/dev/null || true
     fi
     log_ok "GTK / libadwaita theme updated ($MODE)."
+fi
+
+# --- Step 3b: GNOME system accent color from the wallpaper ---
+# GNOME 47+ only accepts a fixed set of accent names, so map the Material
+# primary color to the closest one by hue (low-saturation colors -> slate).
+# libadwaita apps still get the exact color via the generated gtk.css.
+hex_to_gnome_accent() {
+    awk -v hex="$1" '
+    function h2d(s) { return index("0123456789abcdef", s) - 1 }
+    function byte(s, i) { return h2d(substr(s, i, 1)) * 16 + h2d(substr(s, i + 1, 1)) }
+    function hsv(hx, out,    r, g, b, mx, mn, d, h) {
+        hx = tolower(hx); sub(/^#/, "", hx)
+        r = byte(hx, 1) / 255; g = byte(hx, 3) / 255; b = byte(hx, 5) / 255
+        mx = r; if (g > mx) mx = g; if (b > mx) mx = b
+        mn = r; if (g < mn) mn = g; if (b < mn) mn = b
+        d = mx - mn
+        if (d == 0) h = 0
+        else if (mx == r) h = 60 * (((g - b) / d) % 6)
+        else if (mx == g) h = 60 * ((b - r) / d + 2)
+        else h = 60 * ((r - g) / d + 4)
+        if (h < 0) h += 360
+        out["h"] = h; out["s"] = (mx == 0 ? 0 : d / mx)
+    }
+    BEGIN {
+        n = split("blue:#3584e4 teal:#2190a4 green:#3a944a yellow:#c88800 orange:#ed5b00 red:#e62d42 pink:#d56199 purple:#9141ac", list, " ")
+        hsv(hex, c)
+        if (c["s"] < 0.18) { print "slate"; exit }
+        best = "blue"; bestd = 999
+        for (i = 1; i <= n; i++) {
+            split(list[i], kv, ":"); hsv(kv[2], a)
+            d = c["h"] - a["h"]; if (d < 0) d = -d; if (d > 180) d = 360 - d
+            if (d < bestd) { bestd = d; best = kv[1] }
+        }
+        print best
+    }'
+}
+
+ACCENT_FILE="${CACHE_DIR}/accent.txt"
+if [[ "$DESKTOP_LOWER" == *gnome* ]] && command -v gsettings >/dev/null 2>&1 && [[ -f "$ACCENT_FILE" ]]; then
+    ACCENT_HEX="$(tr -d '[:space:]' < "$ACCENT_FILE")"
+    if gsettings range org.gnome.desktop.interface accent-color >/dev/null 2>&1; then
+        GNOME_ACCENT="$(hex_to_gnome_accent "$ACCENT_HEX")"
+        gsettings set org.gnome.desktop.interface accent-color "$GNOME_ACCENT"
+        log_ok "GNOME accent color: $GNOME_ACCENT (from wallpaper primary $ACCENT_HEX)."
+    fi
 fi
 
 # --- Step 4: Reload Active UI Components Without Logout ---

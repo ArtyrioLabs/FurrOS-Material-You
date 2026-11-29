@@ -7,8 +7,15 @@ git clone https://github.com/ArtyrioLabs/FurrOS-Material-You.git && cd FurrOS-Ma
 ```
 
 ```bash
-furros-theme /path/to/wallpaper.jpg [--mode dark|light] [--scheme tonal-spot|expressive|vibrant]
+furros-theme /path/to/wallpaper.jpg [--mode dark|light|auto] [--scheme tonal-spot|expressive|vibrant]
+furros-theme                      # перекрасить по текущим обоям
+furros-theme --watch --mode auto  # следить за сменой обоев и перекрашивать автоматически
 ```
+
+### Auto accent / Автоакцент (GNOME)
+- `install.sh` на GNOME включает user-сервис `furros-theme-watch.service`: при смене обоев (через Настройки, Nautilus и т.д.) палитра Material You и системный акцент GNOME обновляются сами.
+- Цвет `primary` из обоев маппится в ближайший акцент GNOME (`blue`, `teal`, `green`, `yellow`, `orange`, `red`, `pink`, `purple`, `slate`); libadwaita-приложения получают точный цвет через `gtk.css`.
+- Управление: `systemctl --user disable --now furros-theme-watch.service`.
 
 ---
 

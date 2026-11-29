@@ -169,6 +169,18 @@ cp -f "${SCRIPT_DIR}/bin/furros-theme" "${LOCAL_BIN}/furros-theme"
 chmod +x "${LOCAL_BIN}/furros-theme"
 log_ok "Installed CLI tool -> ${LOCAL_BIN}/furros-theme"
 
+# --- 8b. GNOME: auto re-theme on wallpaper change (systemd user service) ---
+if [[ "$DESKTOP_LOWER" == *gnome* ]] && command -v systemctl >/dev/null 2>&1; then
+    mkdir -p "${CONFIG_HOME}/systemd/user"
+    cp -f "${SCRIPT_DIR}/config/systemd/furros-theme-watch.service" "${CONFIG_HOME}/systemd/user/"
+    systemctl --user daemon-reload
+    if systemctl --user enable --now furros-theme-watch.service >/dev/null 2>&1; then
+        log_ok "Auto-theming enabled: accent follows your wallpaper (furros-theme-watch.service)."
+    else
+        log_warn "Could not enable furros-theme-watch.service; run: systemctl --user enable --now furros-theme-watch.service"
+    fi
+fi
+
 # Ensure ~/.local/bin is in PATH for bash/zsh/fish
 ensure_path_in_rc() {
     local rc_file="$1"

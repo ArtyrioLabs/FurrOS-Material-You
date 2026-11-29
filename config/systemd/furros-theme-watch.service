@@ -1,0 +1,13 @@
+[Unit]
+Description=FurrOS Material You — re-theme automatically when the wallpaper changes
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/furros-theme --watch --mode auto
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
