@@ -77,6 +77,7 @@ log_info "Detected XDG_CURRENT_DESKTOP: $DESKTOP"
 log_info "Installing core packages..."
 install_pkg "jq"
 install_pkg "adw-gtk-theme"
+install_pkg "python-pillow"
 
 # Prefer matugen from official repos if available, otherwise matugen-bin
 if pacman -Si matugen >/dev/null 2>&1 || pacman -Qi matugen >/dev/null 2>&1; then
@@ -88,6 +89,7 @@ fi
 case "$DESKTOP_LOWER" in
     *hyprland*|*niri*|*sway*)
         log_info "Installing Wayland / Hyprland dependencies..."
+        install_pkg "inotify-tools"
         if pacman -Si awww >/dev/null 2>&1 || pacman -Qi awww >/dev/null 2>&1; then
             install_pkg "awww"
         else
@@ -163,14 +165,15 @@ if [[ "$DESKTOP_LOWER" == *hyprland* || "$DESKTOP_LOWER" == *niri* || "$DESKTOP_
     fi
 fi
 
-# --- 8. Install CLI Wrapper to ~/.local/bin/furros-theme ---
+# --- 8. Install CLI Wrappers to ~/.local/bin/ ---
 mkdir -p "$LOCAL_BIN"
 cp -f "${SCRIPT_DIR}/bin/furros-theme" "${LOCAL_BIN}/furros-theme"
-chmod +x "${LOCAL_BIN}/furros-theme"
-log_ok "Installed CLI tool -> ${LOCAL_BIN}/furros-theme"
+cp -f "${SCRIPT_DIR}/bin/furros-monet-analyze" "${LOCAL_BIN}/furros-monet-analyze"
+chmod +x "${LOCAL_BIN}/furros-theme" "${LOCAL_BIN}/furros-monet-analyze"
+log_ok "Installed CLI tools -> ${LOCAL_BIN}/furros-theme, ${LOCAL_BIN}/furros-monet-analyze"
 
-# --- 8b. GNOME: auto re-theme on wallpaper change (systemd user service) ---
-if [[ "$DESKTOP_LOWER" == *gnome* ]] && command -v systemctl >/dev/null 2>&1; then
+# --- 8b. Auto re-theme on wallpaper change (GNOME / DMS) ---
+if { [[ "$DESKTOP_LOWER" == *gnome* ]] || command -v dms >/dev/null 2>&1; } && command -v systemctl >/dev/null 2>&1; then
     mkdir -p "${CONFIG_HOME}/systemd/user"
     cp -f "${SCRIPT_DIR}/config/systemd/furros-theme-watch.service" "${CONFIG_HOME}/systemd/user/"
     systemctl --user daemon-reload

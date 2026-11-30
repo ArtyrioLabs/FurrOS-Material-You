@@ -29,11 +29,11 @@ Usage:
 
 Options:
   --mode <dark|light|auto>                Theme polarity (default: dark; auto = keep current system preference)
-  --scheme <tonal-spot|expressive|vibrant>
-                                          Material 3 HCT palette scheme (default: vibrant — vivid Monet accent; tonal-spot = calmer)
+  --scheme <auto|tonal-spot|expressive|vibrant|monochrome|neutral>
+                                          Material 3 HCT palette scheme (default: auto — Android Monet analyzer)
   --no-wallpaper                          Only recolor, do not (re)set the wallpaper
   --watch                                 Stay running and re-theme automatically whenever
-                                          the wallpaper changes (GNOME); implies --no-wallpaper
+                                          the wallpaper changes (DMS / Hyprland or GNOME); implies --no-wallpaper
   -h, --help                              Show this help message
 
 Examples:
@@ -47,7 +47,7 @@ EOF
 # --- Argument Parsing ---
 WALLPAPER=""
 MODE="dark"
-SCHEME="vibrant"
+SCHEME="auto"
 SET_WALLPAPER=1
 WATCH=0
 
@@ -95,7 +95,37 @@ done
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/furros-theme"
 LAST_WALLPAPER_FILE="${CACHE_DIR}/last-wallpaper"
+LAST_APPLIED_PRIMARY_FILE="${CACHE_DIR}/last-applied-primary"
+LAST_APPLIED_META_FILE="${CACHE_DIR}/last-applied"
+DMS_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dms"
+DMS_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dms"
+DMS_SESSION_FILE="${DMS_STATE_DIR}/session.json"
+DMS_COLORS_FILE="${DMS_CACHE_DIR}/dms-colors.json"
 mkdir -p "$CACHE_DIR"
+
+SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+MONET_ANALYZER="${SCRIPT_DIR}/furros-monet-analyze"
+
+dms_running() {
+    pgrep -x dms >/dev/null 2>&1 && command -v dms >/dev/null 2>&1
+}
+
+read_dms_primary() {
+    local target_mode="${1:-dark}"
+    [[ -f "$DMS_COLORS_FILE" ]] || return 0
+    python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    mode = sys.argv[2]
+    val = data.get("colors", {}).get(mode, {}).get("primary", "")
+    if val:
+        print(val)
+except Exception:
+    pass
+' "$DMS_COLORS_FILE" "$target_mode" 2>/dev/null || true
+}
 
 # Decode a file:// URI (handles %20, Cyrillic, etc.) into a plain path.
 uri_to_path() {
@@ -105,10 +135,40 @@ uri_to_path() {
     printf '%b' "${uri//%/\\x}"
 }
 
+detect_current_mode() {
+    local mode=""
+    if dms_running; then
+        mode="$(dms ipc call theme getMode 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ "$mode" == "light" || "$mode" == "dark" ]]; then
+            printf '%s' "$mode"
+            return 0
+        fi
+    fi
+    if command -v gsettings >/dev/null 2>&1 \
+        && [[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" == "'prefer-light'" ]]; then
+        printf 'light'
+    else
+        printf 'dark'
+    fi
+}
+
 # Detect the wallpaper currently set on the desktop.
 detect_current_wallpaper() {
     local path=""
-    if command -v gsettings >/dev/null 2>&1; then
+    if dms_running; then
+        path="$(dms ipc call wallpaper get 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+    fi
+    if [[ ! -f "$path" && -f "$DMS_SESSION_FILE" ]]; then
+        path="$(python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        print(json.load(f).get("wallpaperPath", ""))
+except Exception:
+    pass
+' "$DMS_SESSION_FILE" 2>/dev/null || true)"
+    fi
+    if [[ ! -f "$path" ]] && command -v gsettings >/dev/null 2>&1; then
         local key="picture-uri"
         if [[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" == "'prefer-dark'" ]]; then
             key="picture-uri-dark"
@@ -132,15 +192,78 @@ case "$MODE" in
         ;;
 esac
 
-# --- Watch mode: re-run on every wallpaper change (GNOME) ---
+# --- Watch mode: re-run on every wallpaper/mode change (DMS / Hyprland or GNOME) ---
 if [[ "$WATCH" -eq 1 ]]; then
-    if ! command -v gsettings >/dev/null 2>&1; then
-        log_err "--watch currently requires GNOME (gsettings)."
-        exit 1
-    fi
     SELF="$(realpath "${BASH_SOURCE[0]}")"
     child_args=(--no-wallpaper --mode "$MODE" --scheme "$SCHEME")
-    log_info "Watching wallpaper changes (Ctrl+C to stop)..."
+    DESKTOP_WATCH="${XDG_CURRENT_DESKTOP:-unknown}"
+    DESKTOP_WATCH_LOWER="${DESKTOP_WATCH,,}"
+
+    if dms_running || [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && -x "$(command -v dms 2>/dev/null || true)" ]] || [[ "$DESKTOP_WATCH_LOWER" == *hyprland* && -x "$(command -v dms 2>/dev/null || true)" ]]; then
+        if ! command -v inotifywait >/dev/null 2>&1; then
+            log_err "--watch for DMS requires 'inotifywait' (inotify-tools)."
+            exit 1
+        fi
+        # Wait briefly at session startup if DMS is still initializing.
+        for _ in $(seq 1 15); do
+            dms_running && break
+            sleep 0.2
+        done
+        log_info "Watching DMS / Hyprland wallpaper & theme changes (Ctrl+C to stop)..."
+        "$SELF" "${child_args[@]}" || log_warn "Initial theming failed."
+        last_wall="$(detect_current_wallpaper || true)"
+        last_mode="$(detect_current_mode)"
+        expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
+
+        while true; do
+            watch_dirs=()
+            [[ -d "$DMS_STATE_DIR" ]] && watch_dirs+=("$DMS_STATE_DIR")
+            [[ -d "$DMS_CACHE_DIR" ]] && watch_dirs+=("$DMS_CACHE_DIR")
+            if [[ ${#watch_dirs[@]} -gt 0 ]]; then
+                inotifywait -q -e close_write,moved_to -t 2 "${watch_dirs[@]}" >/dev/null 2>&1 || true
+            else
+                sleep 2
+            fi
+
+            cur_wall="$(detect_current_wallpaper || true)"
+            cur_mode="$(detect_current_mode)"
+            dms_primary="$(read_dms_primary "$cur_mode")"
+
+            need_apply=0
+            reason_watch=""
+            if [[ -n "$cur_wall" && "$cur_wall" != "$last_wall" ]]; then
+                need_apply=1
+                reason_watch="Wallpaper changed -> $(basename "$cur_wall")"
+            elif [[ "$cur_mode" != "$last_mode" ]]; then
+                need_apply=1
+                reason_watch="Theme mode changed -> $cur_mode"
+            elif [[ -n "$dms_primary" && -n "$expected_primary" && "${dms_primary,,}" != "${expected_primary,,}" ]]; then
+                need_apply=1
+                reason_watch="DMS colors changed externally ($dms_primary != $expected_primary)"
+            fi
+
+            if [[ "$need_apply" -eq 1 && -n "$cur_wall" && -f "$cur_wall" ]]; then
+                log_info "$reason_watch"
+                # Allow DMS's own matugen queue to finish before overriding with Android Monet palette.
+                sleep 0.6
+                cur_wall="$(detect_current_wallpaper || true)"
+                cur_mode="$(detect_current_mode)"
+                if [[ -n "$cur_wall" && -f "$cur_wall" ]]; then
+                    "$SELF" "$cur_wall" --no-wallpaper --mode "$cur_mode" --scheme "$SCHEME" || log_warn "Theming failed for $cur_wall"
+                    last_wall="$cur_wall"
+                    last_mode="$cur_mode"
+                    expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
+                fi
+            fi
+        done
+        exit 0
+    fi
+
+    if ! command -v gsettings >/dev/null 2>&1; then
+        log_err "--watch currently requires DMS or GNOME (gsettings)."
+        exit 1
+    fi
+    log_info "Watching GNOME wallpaper changes (Ctrl+C to stop)..."
     "$SELF" "${child_args[@]}" || log_warn "Initial theming failed."
     last="$(detect_current_wallpaper || true)"
     # Wallpaper and dark/light changes both trigger a re-theme.
@@ -176,21 +299,53 @@ WALLPAPER="$(realpath "$WALLPAPER")"
 printf '%s' "$WALLPAPER" > "$LAST_WALLPAPER_FILE"
 
 if [[ "$MODE" == "auto" ]]; then
-    if command -v gsettings >/dev/null 2>&1 \
-        && [[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" == "'prefer-light'" ]]; then
-        MODE="light"
-    else
-        MODE="dark"
-    fi
+    MODE="$(detect_current_mode)"
 fi
 
+SEED=""
+MATUGEN_SPEC="2021"
+REASON=""
+
 case "$SCHEME" in
+    auto)
+        if [[ -x "$MONET_ANALYZER" ]]; then
+            monet_json="$("$MONET_ANALYZER" "$WALLPAPER" 2>/dev/null || true)"
+            if [[ -n "$monet_json" ]]; then
+                eval "$(python3 -c '
+import json, shlex, sys
+try:
+    d = json.loads(sys.argv[1])
+    print("SEED=" + shlex.quote(str(d.get("seed", ""))))
+    print("MATUGEN_TYPE=" + shlex.quote(str(d.get("scheme", "scheme-tonal-spot"))))
+    print("MATUGEN_SPEC=" + shlex.quote(str(d.get("spec", "2025"))))
+    print("REASON=" + shlex.quote(str(d.get("reason", ""))))
+    print("MONET_CHROMA=" + shlex.quote(str(d.get("seed_chroma", ""))))
+    print("MONET_RATIO=" + shlex.quote(str(d.get("chromatic_ratio", ""))))
+except Exception:
+    sys.exit(1)
+' "$monet_json")" || {
+                    log_warn "Monet analyzer output parse failed; falling back to scheme-tonal-spot."
+                    MATUGEN_TYPE="scheme-tonal-spot"
+                    MATUGEN_SPEC="2021"
+                    SEED=""
+                }
+            else
+                log_warn "furros-monet-analyze returned empty output; falling back to scheme-tonal-spot."
+                MATUGEN_TYPE="scheme-tonal-spot"
+            fi
+        else
+            log_warn "furros-monet-analyze not found; falling back to scheme-tonal-spot."
+            MATUGEN_TYPE="scheme-tonal-spot"
+        fi
+        ;;
     tonal-spot) MATUGEN_TYPE="scheme-tonal-spot" ;;
     expressive) MATUGEN_TYPE="scheme-expressive" ;;
     vibrant)    MATUGEN_TYPE="scheme-vibrant" ;;
+    monochrome) MATUGEN_TYPE="scheme-monochrome" ;;
+    neutral)    MATUGEN_TYPE="scheme-neutral" ;;
     scheme-*)   MATUGEN_TYPE="$SCHEME" ;;
     *)
-        log_err "Invalid --scheme '$SCHEME'. Expected 'tonal-spot', 'expressive', or 'vibrant'."
+        log_err "Invalid --scheme '$SCHEME'. Expected 'auto', 'tonal-spot', 'expressive', 'vibrant', 'monochrome', or 'neutral'."
         exit 1
         ;;
 esac
@@ -204,11 +359,17 @@ DESKTOP="${XDG_CURRENT_DESKTOP:-unknown}"
 DESKTOP_LOWER="${DESKTOP,,}"
 
 printf "${MAGENTA}==> FurrOS Material You${NC} | Wallpaper: %s | Mode: %s | Scheme: %s | DE: %s\n" \
-    "$(basename "$WALLPAPER")" "$MODE" "$SCHEME" "$DESKTOP"
+    "$(basename "$WALLPAPER")" "$MODE" "$MATUGEN_TYPE" "$DESKTOP"
+if [[ -n "$REASON" ]]; then
+    log_info "Android Monet: seed=${SEED:-auto}, spec=${MATUGEN_SPEC}, chroma=${MONET_CHROMA:-?}, ratio=${MONET_RATIO:-?} (${REASON})"
+fi
 
 # --- Step 1: Set Wallpaper per Active DE / Compositor ---
 apply_wallpaper_wayland() {
-    if command -v awww >/dev/null 2>&1; then
+    if dms_running; then
+        dms ipc call wallpaper set "$WALLPAPER" >/dev/null 2>&1 || true
+        log_ok "Wallpaper applied via DMS."
+    elif command -v awww >/dev/null 2>&1; then
         if ! pgrep -x awww-daemon >/dev/null 2>&1; then
             log_info "Starting awww-daemon..."
             awww-daemon >/dev/null 2>&1 &
@@ -298,10 +459,70 @@ apply_wallpaper() {
 if [[ "$SET_WALLPAPER" -eq 1 ]]; then
     apply_wallpaper
 fi
-# --- Step 2: Generate Material 3 Palette via matugen ---
-log_info "Extracting HCT Material 3 palette with matugen ($MATUGEN_TYPE, $MODE)..."
-matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
-log_ok "Material 3 tokens generated."
+# --- Step 2: Generate Material 3 Palette via DMS / matugen ---
+find_dms_shell_dir() {
+    if [[ -n "${DMS_SHELL_DIR:-}" && -f "${DMS_SHELL_DIR}/shell.qml" ]]; then
+        printf '%s' "$DMS_SHELL_DIR"
+        return 0
+    fi
+    local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    local candidate=""
+    candidate="$(ps -eo args 2>/dev/null | grep -oE "${runtime_dir}/dms-shell/[^ ]+" | head -n 1 || true)"
+    if [[ -n "$candidate" && -f "${candidate}/shell.qml" ]]; then
+        printf '%s' "$candidate"
+        return 0
+    fi
+    local qml=""
+    qml="$(ls -t "${runtime_dir}"/dms-shell/*/shell.qml 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$qml" ]]; then
+        dirname "$qml"
+        return 0
+    fi
+    return 1
+}
+
+DMS_SHELL_FOUND="$(find_dms_shell_dir || true)"
+if dms_running && [[ -n "$DMS_SHELL_FOUND" ]]; then
+    log_info "Generating Material 3 palette via DMS ($MATUGEN_TYPE, spec=$MATUGEN_SPEC, mode=$MODE${SEED:+, seed=$SEED})..."
+    dms_args=(
+        matugen generate
+        --state-dir "$DMS_CACHE_DIR"
+        --shell-dir "$DMS_SHELL_FOUND"
+        --config-dir "${XDG_CONFIG_HOME:-$HOME/.config}"
+        --mode "$MODE"
+        --matugen-type "$MATUGEN_TYPE"
+        --spec "$MATUGEN_SPEC"
+        --run-user-templates
+    )
+    run_dms_matugen() {
+        local rc=0
+        dms "${dms_args[@]}" "$@" || rc=$?
+        # dms returns 2 when colors are unchanged ("No color changes detected, skipping refresh").
+        [[ "$rc" -eq 0 || "$rc" -eq 2 ]] && return 0
+        return "$rc"
+    }
+    if [[ -n "$SEED" ]]; then
+        if ! run_dms_matugen --kind image --value "$WALLPAPER" --seed-color "$SEED"; then
+            log_warn "dms matugen --kind image --seed-color failed; falling back to --kind hex --value $SEED"
+            run_dms_matugen --kind hex --value "$SEED"
+        fi
+    else
+        run_dms_matugen --kind image --value "$WALLPAPER"
+    fi
+    applied_primary="$(read_dms_primary "$MODE")"
+    [[ -n "$applied_primary" ]] && printf '%s\n' "$applied_primary" > "$LAST_APPLIED_PRIMARY_FILE"
+    printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
+    log_ok "Material 3 tokens generated via DMS (primary=${applied_primary:-unknown})."
+else
+    log_info "Extracting HCT Material 3 palette with matugen ($MATUGEN_TYPE, $MODE${SEED:+, seed=$SEED})..."
+    if [[ -n "$SEED" ]]; then
+        matugen color hex "$SEED" --mode "$MODE" --type "$MATUGEN_TYPE"
+    else
+        matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
+    fi
+    printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
+    log_ok "Material 3 tokens generated."
+fi
 
 # --- Step 3: Apply GTK3 / GTK4 & GNOME Color Scheme ---
 if command -v gsettings >/dev/null 2>&1; then
