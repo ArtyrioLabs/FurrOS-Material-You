@@ -78,6 +78,8 @@ log_info "Installing core packages..."
 install_pkg "jq"
 install_pkg "adw-gtk-theme"
 install_pkg "python-pillow"
+install_pkg "nodejs"
+install_pkg "npm"
 
 # Prefer matugen from official repos if available, otherwise matugen-bin
 if pacman -Si matugen >/dev/null 2>&1 || pacman -Qi matugen >/dev/null 2>&1; then
@@ -165,8 +167,17 @@ if [[ "$DESKTOP_LOWER" == *hyprland* || "$DESKTOP_LOWER" == *niri* || "$DESKTOP_
     fi
 fi
 
-# --- 8. Install CLI Wrappers to ~/.local/bin/ ---
-mkdir -p "$LOCAL_BIN"
+# --- 8. Install CLI Wrappers & Google Monet Engine ---
+MONET_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/furros-material-you/monet"
+mkdir -p "$LOCAL_BIN" "$MONET_DIR"
+cp -f "${SCRIPT_DIR}/monet/package.json" "${MONET_DIR}/package.json"
+cp -f "${SCRIPT_DIR}/monet/monet-engine.mjs" "${MONET_DIR}/monet-engine.mjs"
+if command -v npm >/dev/null 2>&1; then
+    log_info "Installing Google @material/material-color-utilities into ${MONET_DIR}..."
+    (cd "$MONET_DIR" && npm install --no-audit --no-fund >/dev/null 2>&1) \
+        && log_ok "Installed Google @material/material-color-utilities." \
+        || log_warn "npm install failed; run 'npm install' inside ${MONET_DIR} manually."
+fi
 cp -f "${SCRIPT_DIR}/bin/furros-theme" "${LOCAL_BIN}/furros-theme"
 cp -f "${SCRIPT_DIR}/bin/furros-monet-analyze" "${LOCAL_BIN}/furros-monet-analyze"
 chmod +x "${LOCAL_BIN}/furros-theme" "${LOCAL_BIN}/furros-monet-analyze"

@@ -31,6 +31,7 @@ Options:
   --mode <dark|light|auto>                Theme polarity (default: dark; auto = keep current system preference)
   --scheme <auto|tonal-spot|expressive|vibrant|monochrome|neutral>
                                           Material 3 HCT palette scheme (default: auto — Android Monet analyzer)
+  --seed-index <0..3>                     Pick one of the top 4 Android Monet wallpaper seeds (default: 0)
   --no-wallpaper                          Only recolor, do not (re)set the wallpaper
   --watch                                 Stay running and re-theme automatically whenever
                                           the wallpaper changes (DMS / Hyprland or GNOME); implies --no-wallpaper
@@ -39,6 +40,7 @@ Options:
 Examples:
   furros-theme ~/Pictures/wallpapers/aurora.jpg
   furros-theme ~/Pictures/day.png --mode light --scheme vibrant
+  furros-theme --seed-index 1     # use 2nd Android Monet seed from current wallpaper
   furros-theme                    # re-theme from the current wallpaper
   furros-theme --watch --mode auto
 EOF
@@ -48,6 +50,7 @@ EOF
 WALLPAPER=""
 MODE="dark"
 SCHEME="auto"
+SEED_INDEX="0"
 SET_WALLPAPER=1
 WATCH=0
 
@@ -69,6 +72,11 @@ while [[ $# -gt 0 ]]; do
         --scheme)
             [[ $# -lt 2 ]] && { log_err "--scheme requires an argument (tonal-spot|expressive|vibrant)"; exit 1; }
             SCHEME="$2"
+            shift 2
+            ;;
+        --seed-index)
+            [[ $# -lt 2 ]] && { log_err "--seed-index requires an integer (0..3)"; exit 1; }
+            SEED_INDEX="$2"
             shift 2
             ;;
         -h|--help)
@@ -97,6 +105,7 @@ CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/furros-theme"
 LAST_WALLPAPER_FILE="${CACHE_DIR}/last-wallpaper"
 LAST_APPLIED_PRIMARY_FILE="${CACHE_DIR}/last-applied-primary"
 LAST_APPLIED_META_FILE="${CACHE_DIR}/last-applied"
+SEEDS_JSON_FILE="${CACHE_DIR}/seeds.json"
 DMS_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dms"
 DMS_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dms"
 DMS_SESSION_FILE="${DMS_STATE_DIR}/session.json"
@@ -228,6 +237,7 @@ if [[ "$WATCH" -eq 1 ]]; then
             cur_wall="$(detect_current_wallpaper || true)"
             cur_mode="$(detect_current_mode)"
             dms_primary="$(read_dms_primary "$cur_mode")"
+            expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
 
             need_apply=0
             reason_watch=""
@@ -249,7 +259,7 @@ if [[ "$WATCH" -eq 1 ]]; then
                 cur_wall="$(detect_current_wallpaper || true)"
                 cur_mode="$(detect_current_mode)"
                 if [[ -n "$cur_wall" && -f "$cur_wall" ]]; then
-                    "$SELF" "$cur_wall" --no-wallpaper --mode "$cur_mode" --scheme "$SCHEME" || log_warn "Theming failed for $cur_wall"
+                    "$SELF" "$cur_wall" --no-wallpaper --mode "$cur_mode" --scheme "$SCHEME" --seed-index "$SEED_INDEX" || log_warn "Theming failed for $cur_wall"
                     last_wall="$cur_wall"
                     last_mode="$cur_mode"
                     expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
@@ -309,8 +319,9 @@ REASON=""
 case "$SCHEME" in
     auto)
         if [[ -x "$MONET_ANALYZER" ]]; then
-            monet_json="$("$MONET_ANALYZER" "$WALLPAPER" 2>/dev/null || true)"
+            monet_json="$("$MONET_ANALYZER" "$WALLPAPER" "$SEED_INDEX" 2>/dev/null || true)"
             if [[ -n "$monet_json" ]]; then
+                printf '%s\n' "$monet_json" > "$SEEDS_JSON_FILE"
                 eval "$(python3 -c '
 import json, shlex, sys
 try:

@@ -9,3 +9,8 @@
 TASK.md
 .DS_Store
 Thumbs.db
+
+# Node / Python caches
+node_modules/
+package-lock.json
+__pycache__/

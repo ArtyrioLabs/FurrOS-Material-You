@@ -1,0 +1,9 @@
+{
+  "name": "furros-monet-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@material/material-color-utilities": "^0.4.0"
+  }
+}
