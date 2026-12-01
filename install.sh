@@ -183,6 +183,12 @@ cp -f "${SCRIPT_DIR}/bin/furros-monet-analyze" "${LOCAL_BIN}/furros-monet-analyz
 chmod +x "${LOCAL_BIN}/furros-theme" "${LOCAL_BIN}/furros-monet-analyze"
 log_ok "Installed CLI tools -> ${LOCAL_BIN}/furros-theme, ${LOCAL_BIN}/furros-monet-analyze"
 
+# --- 8a. Ensure Kitty includes generated colors.conf ---
+if [[ -f "${CONFIG_HOME}/kitty/kitty.conf" ]] && ! grep -qE '^\s*include\s+colors\.conf\b' "${CONFIG_HOME}/kitty/kitty.conf"; then
+    printf '\n# FurrOS Material You dynamic colors\ninclude colors.conf\n' >> "${CONFIG_HOME}/kitty/kitty.conf"
+    log_ok "Enabled dynamic colors in ${CONFIG_HOME}/kitty/kitty.conf"
+fi
+
 # --- 8b. Auto re-theme on wallpaper change (GNOME / DMS) ---
 if { [[ "$DESKTOP_LOWER" == *gnome* ]] || command -v dms >/dev/null 2>&1; } && command -v systemctl >/dev/null 2>&1; then
     mkdir -p "${CONFIG_HOME}/systemd/user"
