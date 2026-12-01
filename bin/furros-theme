@@ -103,13 +103,11 @@ done
 
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/furros-theme"
 LAST_WALLPAPER_FILE="${CACHE_DIR}/last-wallpaper"
-LAST_APPLIED_PRIMARY_FILE="${CACHE_DIR}/last-applied-primary"
 LAST_APPLIED_META_FILE="${CACHE_DIR}/last-applied"
 SEEDS_JSON_FILE="${CACHE_DIR}/seeds.json"
+DMS_THEME_FILE="${CACHE_DIR}/dms-theme.json"
 DMS_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dms"
-DMS_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dms"
 DMS_SESSION_FILE="${DMS_STATE_DIR}/session.json"
-DMS_COLORS_FILE="${DMS_CACHE_DIR}/dms-colors.json"
 mkdir -p "$CACHE_DIR"
 
 SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -117,23 +115,6 @@ MONET_ANALYZER="${SCRIPT_DIR}/furros-monet-analyze"
 
 dms_running() {
     pgrep -x dms >/dev/null 2>&1 && command -v dms >/dev/null 2>&1
-}
-
-read_dms_primary() {
-    local target_mode="${1:-dark}"
-    [[ -f "$DMS_COLORS_FILE" ]] || return 0
-    python3 -c '
-import json, sys
-try:
-    with open(sys.argv[1], "r", encoding="utf-8") as f:
-        data = json.load(f)
-    mode = sys.argv[2]
-    val = data.get("colors", {}).get(mode, {}).get("primary", "")
-    if val:
-        print(val)
-except Exception:
-    pass
-' "$DMS_COLORS_FILE" "$target_mode" 2>/dev/null || true
 }
 
 # Decode a file:// URI (handles %20, Cyrillic, etc.) into a plain path.
@@ -222,22 +203,16 @@ if [[ "$WATCH" -eq 1 ]]; then
         "$SELF" "${child_args[@]}" || log_warn "Initial theming failed."
         last_wall="$(detect_current_wallpaper || true)"
         last_mode="$(detect_current_mode)"
-        expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
 
         while true; do
-            watch_dirs=()
-            [[ -d "$DMS_STATE_DIR" ]] && watch_dirs+=("$DMS_STATE_DIR")
-            [[ -d "$DMS_CACHE_DIR" ]] && watch_dirs+=("$DMS_CACHE_DIR")
-            if [[ ${#watch_dirs[@]} -gt 0 ]]; then
-                inotifywait -q -e close_write,moved_to -t 2 "${watch_dirs[@]}" >/dev/null 2>&1 || true
+            if [[ -d "$DMS_STATE_DIR" ]]; then
+                inotifywait -q -e close_write,moved_to -t 2 "$DMS_STATE_DIR" >/dev/null 2>&1 || true
             else
                 sleep 2
             fi
 
             cur_wall="$(detect_current_wallpaper || true)"
             cur_mode="$(detect_current_mode)"
-            dms_primary="$(read_dms_primary "$cur_mode")"
-            expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
 
             need_apply=0
             reason_watch=""
@@ -247,22 +222,17 @@ if [[ "$WATCH" -eq 1 ]]; then
             elif [[ "$cur_mode" != "$last_mode" ]]; then
                 need_apply=1
                 reason_watch="Theme mode changed -> $cur_mode"
-            elif [[ -n "$dms_primary" && -n "$expected_primary" && "${dms_primary,,}" != "${expected_primary,,}" ]]; then
-                need_apply=1
-                reason_watch="DMS colors changed externally ($dms_primary != $expected_primary)"
             fi
 
             if [[ "$need_apply" -eq 1 && -n "$cur_wall" && -f "$cur_wall" ]]; then
                 log_info "$reason_watch"
-                # Allow DMS's own matugen queue to finish before overriding with Android Monet palette.
-                sleep 0.6
+                sleep 0.15
                 cur_wall="$(detect_current_wallpaper || true)"
                 cur_mode="$(detect_current_mode)"
                 if [[ -n "$cur_wall" && -f "$cur_wall" ]]; then
                     "$SELF" "$cur_wall" --no-wallpaper --mode "$cur_mode" --scheme "$SCHEME" --seed-index "$SEED_INDEX" || log_warn "Theming failed for $cur_wall"
                     last_wall="$cur_wall"
                     last_mode="$cur_mode"
-                    expected_primary="$(tr -d '[:space:]' < "$LAST_APPLIED_PRIMARY_FILE" 2>/dev/null || true)"
                 fi
             fi
         done
@@ -470,70 +440,15 @@ apply_wallpaper() {
 if [[ "$SET_WALLPAPER" -eq 1 ]]; then
     apply_wallpaper
 fi
-# --- Step 2: Generate Material 3 Palette via DMS / matugen ---
-find_dms_shell_dir() {
-    if [[ -n "${DMS_SHELL_DIR:-}" && -f "${DMS_SHELL_DIR}/shell.qml" ]]; then
-        printf '%s' "$DMS_SHELL_DIR"
-        return 0
-    fi
-    local runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    local candidate=""
-    candidate="$(ps -eo args 2>/dev/null | grep -oE "${runtime_dir}/dms-shell/[^ ]+" | head -n 1 || true)"
-    if [[ -n "$candidate" && -f "${candidate}/shell.qml" ]]; then
-        printf '%s' "$candidate"
-        return 0
-    fi
-    local qml=""
-    qml="$(ls -t "${runtime_dir}"/dms-shell/*/shell.qml 2>/dev/null | head -n 1 || true)"
-    if [[ -n "$qml" ]]; then
-        dirname "$qml"
-        return 0
-    fi
-    return 1
-}
-
-DMS_SHELL_FOUND="$(find_dms_shell_dir || true)"
-if dms_running && [[ -n "$DMS_SHELL_FOUND" ]]; then
-    log_info "Generating Material 3 palette via DMS ($MATUGEN_TYPE, spec=$MATUGEN_SPEC, mode=$MODE${SEED:+, seed=$SEED})..."
-    dms_args=(
-        matugen generate
-        --state-dir "$DMS_CACHE_DIR"
-        --shell-dir "$DMS_SHELL_FOUND"
-        --config-dir "${XDG_CONFIG_HOME:-$HOME/.config}"
-        --mode "$MODE"
-        --matugen-type "$MATUGEN_TYPE"
-        --spec "$MATUGEN_SPEC"
-        --run-user-templates
-    )
-    run_dms_matugen() {
-        local rc=0
-        dms "${dms_args[@]}" "$@" || rc=$?
-        # dms returns 2 when colors are unchanged ("No color changes detected, skipping refresh").
-        [[ "$rc" -eq 0 || "$rc" -eq 2 ]] && return 0
-        return "$rc"
-    }
-    if [[ -n "$SEED" ]]; then
-        if ! run_dms_matugen --kind image --value "$WALLPAPER" --seed-color "$SEED"; then
-            log_warn "dms matugen --kind image --seed-color failed; falling back to --kind hex --value $SEED"
-            run_dms_matugen --kind hex --value "$SEED"
-        fi
-    else
-        run_dms_matugen --kind image --value "$WALLPAPER"
-    fi
-    applied_primary="$(read_dms_primary "$MODE")"
-    [[ -n "$applied_primary" ]] && printf '%s\n' "$applied_primary" > "$LAST_APPLIED_PRIMARY_FILE"
-    printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
-    log_ok "Material 3 tokens generated via DMS (primary=${applied_primary:-unknown})."
+# --- Step 2: Generate Material 3 Palette via Standalone matugen ---
+log_info "Generating Material 3 palette with matugen ($MATUGEN_TYPE, $MODE${SEED:+, seed=$SEED})..."
+if [[ -n "$SEED" ]]; then
+    matugen color hex "$SEED" --mode "$MODE" --type "$MATUGEN_TYPE"
 else
-    log_info "Extracting HCT Material 3 palette with matugen ($MATUGEN_TYPE, $MODE${SEED:+, seed=$SEED})..."
-    if [[ -n "$SEED" ]]; then
-        matugen color hex "$SEED" --mode "$MODE" --type "$MATUGEN_TYPE"
-    else
-        matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
-    fi
-    printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
-    log_ok "Material 3 tokens generated."
+    matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
 fi
+printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
+log_ok "Material 3 tokens generated (including DMS customThemeFile)."
 
 # --- Step 3: Apply GTK3 / GTK4 & GNOME Color Scheme ---
 if command -v gsettings >/dev/null 2>&1; then
