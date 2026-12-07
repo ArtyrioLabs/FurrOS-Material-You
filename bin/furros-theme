@@ -448,6 +448,8 @@ else
     matugen image "$WALLPAPER" --mode "$MODE" --type "$MATUGEN_TYPE" --source-color-index 0
 fi
 printf '%s|%s|%s|%s\n' "$WALLPAPER" "$MODE" "${SEED:-auto}" "$MATUGEN_TYPE" > "$LAST_APPLIED_META_FILE"
+chmod 755 "$CACHE_DIR" 2>/dev/null || true
+chmod 644 "$DMS_THEME_FILE" 2>/dev/null || true
 log_ok "Material 3 tokens generated (including DMS customThemeFile)."
 
 # --- Step 3: Apply GTK3 / GTK4 & GNOME Color Scheme ---
